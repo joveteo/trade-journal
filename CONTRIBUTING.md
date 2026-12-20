@@ -15,7 +15,7 @@ pnpm format       # prettier
 ## The gates
 
 CI runs `pnpm format:check`, `pnpm typecheck`, `pnpm test`, the dependency license
-gate, and builds the packages and the app. Outdated pull-request runs are cancelled.
+gate, and builds the app (`pnpm build`). Outdated pull-request runs are cancelled.
 Run the same gates locally before pushing.
 
 ## Ground rules
