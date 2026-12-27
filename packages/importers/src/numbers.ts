@@ -7,6 +7,8 @@ export const parseMoney = (value: string | undefined): number => {
   // the average fill price is the second segment.
   const combined = text.match(/^(-?[\d.,]+)\/(-?[\d.,]+)$/);
   if (combined) text = combined[2]!;
+  // Strip currency symbols and spaces before reading the sign, so a minus or
+  // parentheses after the symbol ("$-1,234.56", "€-12,50", "$(45.20)") count.
   text = text.replace(/[$€£\s]/g, "");
   const parenthesized = text.startsWith("(") && text.endsWith(")");
   if (parenthesized) text = text.slice(1, -1);
