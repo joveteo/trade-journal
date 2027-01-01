@@ -63,6 +63,8 @@ export interface ParsedImport {
   /** Missing source facts or malformed/truncated input block a commit. */
   errors?: string[];
   needsSymbol?: boolean;
+  /** Contract sizes stated in the file, for symbols whose default would be wrong. */
+  multipliers?: Record<string, number>;
 }
 
 export interface ImportOptions {

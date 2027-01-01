@@ -66,6 +66,21 @@ describe("gross position excursion estimates", () => {
       ),
     ).toMatchObject({ mae: 40, mfe: 20 });
   });
+  it("accepts a sold put spread, whose direction is long", () => {
+    expect(
+      estimateExcursions(
+        {
+          ...trade,
+          symbol: "SPXW 02JAN26 6745/6760 P VERTICAL",
+          assetClass: "option",
+          contractMultiplier: 100,
+        },
+        [fill(0, "sell", 1, 1), fill(3, "buy", 1, 0.2)],
+        history([candle(0, 0.9, 1.5), candle(1, 0.5, 1), candle(2, 0.2, 0.6)]),
+        true,
+      ),
+    ).toMatchObject({ mae: 50, mfe: 80 });
+  });
   it("uses actual remaining exposure after partial exits, retaining realized P&L", () => {
     const fills = [fill(0, "buy", 10, 100), fill(1, "sell", 8, 102), fill(3, "sell", 2, 103)];
     expect(

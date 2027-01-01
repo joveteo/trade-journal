@@ -25,7 +25,8 @@ it("exports a paginated PDF with embedded Unicode text using the production buil
   expect(doc.getTitle()).toBe("Trade review · café");
   if (process.env.JOURNAL_EXPORT_TEST_PATH)
     writeFileSync(process.env.JOURNAL_EXPORT_TEST_PATH, bytes);
-});
+  // Embedding the font takes more than the default 5 s on a small computer.
+}, 30_000);
 it("reports unsupported glyphs rather than silently dropping note content", async () => {
   await expect(buildReviewPdf({ title: "Review", lines: ["🚀"] }, font)).rejects.toThrow(
     "does not support",

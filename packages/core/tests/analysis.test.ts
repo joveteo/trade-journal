@@ -32,6 +32,23 @@ const sample = (): AnnotatedTrade => ({
   },
 });
 describe("risk and filtering preserve the meaning of trade data", () => {
+  it("measures the risk of a sold put spread upwards from its credit", () => {
+    const t: AnnotatedTrade = {
+      ...sample(),
+      symbol: "SPXW 12NOV25 6745/6760 P VERTICAL",
+      assetClass: "option",
+      contractMultiplier: 100,
+      direction: "long",
+      quantity: 1,
+      avgEntry: 1,
+      netPnl: 80,
+      annotations: { stopLoss: 2, profitTarget: 0.2 },
+    };
+    expect(tradeRisk(t)).toBe(100);
+    expect(tradeR(t)).toBe(0.8);
+    expect(plannedR(t)).toBeCloseTo(0.8, 9);
+    expect(tradeRisk({ ...t, direction: "short" })).toBeNull();
+  });
   it("uses point value for futures R and rejects missing or invalid risk", () => {
     const t = sample();
     expect(tradeRisk(t)).toBe(500);

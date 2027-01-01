@@ -1,4 +1,5 @@
 import type { AnnotatedTrade } from "./types";
+import { priceSign } from "./options";
 import { dayKeyOf } from "./time";
 
 export const FILTER_KEYS = [
@@ -50,7 +51,7 @@ export function tradeRisk(trade: AnnotatedTrade): number | null {
     trade.contractMultiplier ??
     (["futures", "option", "cfd", "forex"].includes(trade.assetClass ?? "") ? null : 1);
   if (stop == null || multiplier == null || multiplier <= 0 || trade.quantity <= 0) return null;
-  const distance = (trade.avgEntry - stop) * (trade.direction === "long" ? 1 : -1);
+  const distance = (trade.avgEntry - stop) * priceSign(trade.symbol, trade.direction);
   return distance > 0 ? distance * trade.quantity * multiplier : null;
 }
 export function tradeR(trade: AnnotatedTrade): number | null {
@@ -61,7 +62,7 @@ export function plannedR(trade: AnnotatedTrade): number | null {
   const stop = trade.annotations?.stopLoss;
   const target = trade.annotations?.profitTarget;
   if (stop == null || target == null) return null;
-  const sign = trade.direction === "long" ? 1 : -1;
+  const sign = priceSign(trade.symbol, trade.direction);
   const risk = (trade.avgEntry - stop) * sign;
   const reward = (target - trade.avgEntry) * sign;
   return risk > 0 && reward >= 0 ? reward / risk : null;

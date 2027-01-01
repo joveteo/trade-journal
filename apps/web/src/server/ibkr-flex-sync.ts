@@ -1,6 +1,7 @@
 import {
   parseOptionSymbol,
   resolveOptionInstrument,
+  unusualMultiplier,
   type AssetClass,
   type BrokerExecutionMetadata,
 } from "@luxalgo/journal-core";
@@ -23,6 +24,8 @@ export const IBKR_FLEX_TIME_ZONE = "America/New_York";
 export interface IbkrFlexSyncResult {
   executions: ImportedExecution[];
   warnings: string[];
+  /** Contract sizes the statement states for symbols whose default would be wrong. */
+  multipliers: Record<string, number>;
   stats: {
     trades: number;
     lifecycleEvents: number;
@@ -35,12 +38,19 @@ export interface IbkrFlexSyncResult {
   };
 }
 
+export type StoredFill = Pick<
+  ImportedExecution,
+  "symbol" | "side" | "quantity" | "executedAt" | "importMetadata"
+>;
+
 export interface IbkrFlexParseOptions {
   now?: Date;
   timeZone?: string;
   /** Sync windows omit unmatched closes; upload windows retain them for cross-file matching. */
   reconcileWindow?: boolean;
   reportExpiredGaps?: boolean;
+  /** Fills the journal already has; those older than the statement set the starting positions. */
+  stored?: StoredFill[];
 }
 
 const ASSET_CLASSES: Record<string, AssetClass> = {
@@ -219,7 +229,7 @@ const explicitStrategyGroup = (broker: BrokerExecutionMetadata): string | undefi
 const positionKey = (accountId: string | undefined, symbol: string): string =>
   `${accountId ?? ""}\u0000${symbol}`;
 
-const executionPositionKey = (execution: ImportedExecution): string =>
+const executionPositionKey = (execution: StoredFill): string =>
   positionKey(execution.importMetadata?.broker?.accountId, execution.symbol);
 
 const discardUnsharedExplicitGroups = (executions: ImportedExecution[]): void => {
@@ -308,8 +318,22 @@ const addStructuralSpreadGroups = (executions: ImportedExecution[]): number => {
   return grouped;
 };
 
+/** Positions held when the statement begins, from fills an earlier sync already stored. */
+const startingPositions = (stored: StoredFill[], rows: ImportedExecution[]) => {
+  const begins = rows.reduce((first, row) => Math.min(first, Date.parse(row.executedAt)), Infinity);
+  const positions = new Map<string, number>();
+  for (const fill of stored) {
+    if (!(Date.parse(fill.executedAt) < begins)) continue;
+    const key = executionPositionKey(fill);
+    const signed = fill.side === "buy" ? fill.quantity : -fill.quantity;
+    positions.set(key, (positions.get(key) ?? 0) + signed);
+  }
+  return positions;
+};
+
 const reconcileClosingTrades = (
   rows: ImportedExecution[],
+  stored: StoredFill[],
 ): {
   executions: ImportedExecution[];
   signedPositions: Map<string, number>;
@@ -322,7 +346,7 @@ const reconcileClosingTrades = (
       (left.importMetadata?.order ?? 0) - (right.importMetadata?.order ?? 0),
   );
   const executions: ImportedExecution[] = [];
-  const signedPositions = new Map<string, number>();
+  const signedPositions = startingPositions(stored, rows);
   let clamped = 0;
   let omitted = 0;
 
@@ -387,6 +411,11 @@ const deduplicateBrokerIds = (rows: ImportedExecution[]): ImportedExecution[] =>
   });
 };
 
+const cost = (value: string | undefined): number => {
+  const amount = number(value) ?? 0;
+  return amount === 0 ? 0 : -amount;
+};
+
 export const parseIbkrFlexSync = (
   xml: string,
   input: Date | IbkrFlexParseOptions = {},
@@ -397,6 +426,7 @@ export const parseIbkrFlexSync = (
   const reconcileWindow = options.reconcileWindow ?? true;
   const warnings: string[] = [];
   const tradeExecutions: ImportedExecution[] = [];
+  const multipliers: Record<string, number> = {};
   let unpricedClosingTrades = 0;
   let zeroPriceTrades = 0;
   let untimedTrades = 0;
@@ -451,12 +481,19 @@ export const parseIbkrFlexSync = (
       continue;
     }
     broker.strategyGroupId = explicitStrategyGroup(broker);
+    const size = unusualMultiplier(
+      resolved.symbol,
+      resolved.assetClass,
+      number(attr(row, "multiplier")),
+    );
+    if (size !== undefined) multipliers[resolved.symbol] = size;
     tradeExecutions.push({
       symbol: resolved.symbol,
       side: sideRaw === "BUY" ? "buy" : "sell",
       quantity,
       price,
-      fee: Math.abs(number(attr(row, "ibCommission")) ?? 0) + Math.abs(broker.taxes ?? 0),
+      // IBKR reports a cost as negative and a rebate as positive.
+      fee: cost(attr(row, "ibCommission")) + Math.abs(broker.taxes ?? 0),
       executedAt,
       assetClass: resolved.assetClass,
       importMetadata: {
@@ -486,7 +523,7 @@ export const parseIbkrFlexSync = (
     ? deduplicateNormalizedTrades(tradeExecutions)
     : deduplicateBrokerIds(tradeExecutions);
   const reconciled = reconcileWindow
-    ? reconcileClosingTrades(normalizedTrades)
+    ? reconcileClosingTrades(normalizedTrades, options.stored ?? [])
     : {
         executions: normalizedTrades,
         signedPositions: normalizedTrades.reduce((positions, execution) => {
@@ -501,7 +538,7 @@ export const parseIbkrFlexSync = (
   const executions = reconciled.executions;
   if (reconciled.clamped > 0 || reconciled.omitted > 0) {
     warnings.push(
-      `${reconciled.clamped} closing fill(s) were limited to the position visible inside the query window and ${reconciled.omitted} unmatched closing fill(s) were omitted, preventing pre-window history from creating false reverse positions.`,
+      `${reconciled.clamped} closing fill(s) were limited to the position known to the journal and ${reconciled.omitted} closing fill(s) were left out, because their opening fills are neither in this statement nor in the journal. Upload a Flex XML file that reaches back to those openings to add them.`,
     );
   }
   discardUnsharedExplicitGroups(executions);
@@ -550,7 +587,7 @@ export const parseIbkrFlexSync = (
       side,
       quantity,
       price,
-      fee: Math.abs(number(attr(row, "commTax", "commission", "ibCommission")) ?? 0),
+      fee: cost(attr(row, "commTax", "commission", "ibCommission")),
       executedAt,
       assetClass: "option",
       importMetadata: {
@@ -587,6 +624,7 @@ export const parseIbkrFlexSync = (
   return {
     executions,
     warnings,
+    multipliers,
     stats: {
       trades: executions.length - lifecycleClosures,
       lifecycleEvents: lifecycleRows.length,
@@ -610,6 +648,7 @@ export const parseIbkrFlexXmlImport = (content: string, timeZone = "UTC"): Parse
     executions: result.executions,
     skippedRows: result.stats.unresolvedLifecycleEvents + result.stats.skippedTrades,
     warnings: result.warnings,
+    multipliers: result.multipliers,
     ...(result.executions.length === 0
       ? {
           errors: [

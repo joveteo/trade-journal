@@ -160,6 +160,7 @@ opens. Closes and dividends are kept in server memory for 30 minutes, then refet
   line is that equity held in the ETF; the strategy line is realized P&L since the anchor.
 - **Sessions.** Strategy P&L is bucketed by US session date: trades closed after
   16:00 ET count on the next session, and weekend or holiday P&L on the next session.
+  Options count on the same day until 16:30, because expiries are booked around 16:20.
   Unrealized P&L is not included.
 - **Statistics.** Returns are on the anchor equity. Max drawdown compares the account
   equity curve with the benchmark's. Beta and correlation use daily returns and need at

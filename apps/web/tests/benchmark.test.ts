@@ -2,6 +2,15 @@ import { describe, expect, it } from "vitest";
 import { sessionDate, sessionPnl } from "../src/lib/benchmark";
 
 describe("sessionDate", () => {
+  it("keeps an option that expired on Friday in Friday's week", () => {
+    const expiry = "2026-11-13T21:20:00Z"; // 16:20 ET
+    expect(sessionDate(expiry, "option")).toBe("2026-11-13");
+    expect(sessionDate(expiry, "equity")).toBe("2026-11-14");
+    expect(sessionDate("2026-11-13T21:30:00Z", "option")).toBe("2026-11-14");
+    expect(
+      sessionPnl([{ status: "win", closedAt: expiry, netPnl: 500, assetClass: "option" }]),
+    ).toEqual([{ date: "2026-11-13", netPnl: 500 }]);
+  });
   it("keeps fills before the 16:00 ET close on that session in summer and winter", () => {
     expect(sessionDate("2026-07-15T19:59:59Z")).toBe("2026-07-15");
     expect(sessionDate("2026-12-15T20:59:59Z")).toBe("2026-12-15");

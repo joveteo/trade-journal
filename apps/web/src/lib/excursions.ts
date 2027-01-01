@@ -1,4 +1,4 @@
-import { netVerticalExecutions, parseVerticalSymbol } from "@luxalgo/journal-core";
+import { netVerticalExecutions, parseVerticalSymbol, priceSign } from "@luxalgo/journal-core";
 import { RESOLUTIONS, type ExcursionEstimate, type MarketHistory } from "./market-data";
 
 interface Fill {
@@ -136,7 +136,7 @@ export function estimateExcursions(
     index = 0,
     sampledBars = 0,
     excludedBars = 0;
-  const direction = trade.direction === "long" ? 1 : -1;
+  const direction = priceSign(trade.symbol, trade.direction);
   const epsilon = sorted.reduce((largest, fill) => Math.max(largest, fill.quantity), 1) * 1e-8;
   const mark = (price: number) => {
     const value = (cash + position * price) * multiplier;

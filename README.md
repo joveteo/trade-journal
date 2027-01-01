@@ -34,7 +34,7 @@ _Dashboard with generated demo data. All screenshots below use synthetic records
 > **Prefer not to self-host?** A free hosted journal is available inside [LuxAlgo](https://app.luxalgo.com), alongside [Vela](https://vela.luxalgo.com/chart), LuxAlgo's next-generation charting platform. Everything below is for running your own copy; this README describes the code in this checkout. See the [platform announcement](https://www.luxalgo.com/blog/luxalgo-charting-platform/) for hosted product context.
 
 ```bash
-git clone https://github.com/LuxAlgo/trade-journal
+git clone https://github.com/joveteo/trade-journal   # this fork; the original is LuxAlgo/trade-journal
 cd trade-journal
 pnpm install --frozen-lockfile
 pnpm dev
@@ -58,6 +58,12 @@ To try statement import, use [`docs/samples/demo-trades-tradingview.csv`](docs/s
 
 The **Prop firms** page has its own **Load demo data** button: a read-only simulation of fictional firms, evaluation costs, and payouts. That preview stays in browser memory and does not write financial records.
 
+### Who can reach it
+
+Every command above, and the Docker setup below, listens on `127.0.0.1` only, so nothing but this computer can open the journal. Without `JOURNAL_PASSWORD` anyone who can reach it can read, change and delete everything. To use it from other devices, set a password and publish it through something that adds HTTPS, for example `tailscale serve --bg 3000`.
+
+Broker accounts are synced when you connect them or press **Sync**; there is no automatic schedule.
+
 ### Docker
 
 ```bash
@@ -69,7 +75,7 @@ docker compose up -d
 
 | Env var              | Effect                                                                                                   |
 | -------------------- | -------------------------------------------------------------------------------------------------------- |
-| `JOURNAL_PASSWORD`   | Require a password; recommended when accessible beyond localhost                                         |
+| `JOURNAL_PASSWORD`   | Require a password; set one before making the app reachable beyond this computer                         |
 | `JOURNAL_SECRET`     | Encryption key source for credentials at rest (default: generated key file in the data dir)              |
 | `JOURNAL_DATA_DIR`   | Database, attachments, and local encryption key directory (default `./data` relative to the app process) |
 | `ANTHROPIC_API_KEY`  | Anthropic AI key via env instead of the Settings page                                                    |
@@ -79,9 +85,9 @@ docker compose up -d
 
 Set these in the process environment or in `apps/web/.env.local` for local Next.js runs; the root [`.env.example`](.env.example) documents the optional values. For Docker, configure the service environment in [`docker-compose.yml`](docker-compose.yml).
 
-For AI, open **Settings → AI**, select **Anthropic** or **OpenAI**, and save. Cloud providers need an API key; OpenAI also accepts an OpenAI-compatible API base URL for local servers such as LM Studio (`http://127.0.0.1:1234/v1`) without a cloud key. OpenAI defaults to `gpt-4.1-mini`; for LM Studio, paste the model ID shown on the loaded model. Each provider keeps its own encrypted key and model choice. Existing Anthropic settings continue to work. An OpenAI-only environment setup selects OpenAI automatically; with both keys present, Anthropic remains the default until you save a provider choice. Environment keys and `OPENAI_BASE_URL` override saved values and must be changed on the server. Saving settings does not make a model request or verify account access.
+For AI, open **Settings → AI**, select **Anthropic** or **OpenAI**, and save. Cloud providers need an API key. OpenAI defaults to `gpt-4.1-mini`. Each provider keeps its own encrypted key and model choice. Existing Anthropic settings continue to work. An OpenAI-only environment setup selects OpenAI automatically; with both keys present, Anthropic remains the default until you save a provider choice. Environment keys and `OPENAI_BASE_URL` override saved values and must be changed on the server. Saving settings does not make a model request or verify account access.
 
-To use a local or third-party model, select **OpenAI-compatible** and enter the server's API URL, a model ID, and an API key only if the server requires one: for example `http://localhost:11434/v1` for Ollama or `https://openrouter.ai/api/v1` for OpenRouter. The journal server sends Chat Completions requests to that URL, so it must be reachable from there. In Docker, `localhost` is the container itself; use `http://host.docker.internal:11434/v1` instead (on Linux, also add `extra_hosts: ["host.docker.internal:host-gateway"]` to the service and make sure the model server listens beyond `127.0.0.1`). A saved key is only sent to the URL it was saved with, so saving a different URL removes it. AI statement parsing on the Import page stays on Anthropic and OpenAI, which accept PDFs and strict structured output.
+To use a local or third-party model, select **OpenAI-compatible** and enter the server's API URL, a model ID, and an API key only if the server requires one: for example `http://127.0.0.1:1234/v1` for LM Studio (paste the model ID shown on the loaded model), `http://localhost:11434/v1` for Ollama or `https://openrouter.ai/api/v1` for OpenRouter. The journal server sends Chat Completions requests to that URL, so it must be reachable from there. In Docker, `localhost` is the container itself; use `http://host.docker.internal:11434/v1` instead (on Linux, also add `extra_hosts: ["host.docker.internal:host-gateway"]` to the service and make sure the model server listens beyond `127.0.0.1`). A saved key is only sent to the URL it was saved with, so saving a different URL removes it. AI statement parsing on the Import page stays on Anthropic and OpenAI, which accept PDFs and strict structured output.
 
 Deploy anywhere a Node process and a persistent disk exist: Docker, Railway, Fly.io, a small VPS. Serverless platforms without a disk need an external database, which this release does not support. SQLite on disk is the point.
 
@@ -136,7 +142,7 @@ flowchart LR
 | **Statement import**     | **16 documented formats**, auto-detected: **TradeZella** and **Tradervue** (CSV migration), TradingView (paper and strategy exports), MetaTrader 4 and 5, ThinkorSwim, IBKR (activity CSV, Flex CSV, and Flex XML), NinjaTrader, Tradovate, TopstepX, Webull, DAS Trader, XTB, plus a column mapper for any other CSV. Matching execution records dedupe within an account; review warnings and skipped rows before committing an import. Have an export we don't recognize? Open an issue with an anonymized sample; real files are the most useful contribution this repo can get. |
 | **Round-trip engine**    | Flat-to-flat position cycles from raw fills. FIFO / LIFO / weighted-average per account. Partial fills, scale-ins, flips, futures multipliers, equity-option contracts (default 100). Annotations survive rebuilds.                                                                                                                                                                                                                                                                                                                                                                  |
 | **Analytics**            | Net/gross P&L, win and day-win rates, profit factor, expectancy, R multiples, streaks, drawdown and recovery, profit concentration, duration/time-of-day/weekday performance, per-symbol/tag/mistake/playbook breakdowns. Advanced filters on every dimension, comparison groups, and a two-way cross-analysis matrix. Reports also include rolling performance trends and a trade explorer scatter plot, with saved MAE/MFE estimates where available.                                                                                                                              |
-| **Dashboard**            | P&L calendar with weekly totals, cumulative and daily P&L, gauges, the open **Edge Score v2** radar, open positions, time-of-day performance. Drag cards to rearrange, hide what you don't use, save named layouts. Calendar insights highlight daily patterns. Light/dark themes, a collapsible sidebar, and mobile navigation support smaller screens.                                                                                                                                                                                                                             |
+| **Dashboard**            | P&L calendar with weekly totals, cumulative and daily P&L, gauges, the open **Edge Score v2** radar, open positions, time-of-day performance. Drag cards to rearrange, hide what you don't use, save named layouts. Cards compare your results with SPY or QQQ and value open positions ([how](docs/market-data.md)). Calendar insights highlight daily patterns. Light/dark themes, a collapsible sidebar, and mobile navigation support smaller screens.                                                                                                                           |
 | **Trade pages**          | Charted on [Vela](https://www.npmjs.com/package/@luxalgo/vela) with entry/exit markers and P&L labels: fill paths from recorded executions, optional user-selected market candles, and trade replay. Estimated MAE/MFE, running P&L, executions, ratings, stops/targets, tags, mistakes.                                                                                                                                                                                                                                                                                             |
 | **Daily journal**        | Day stats, intraday P&L curve, autosaving Markdown notes with templates and attachments (images, PDFs). Type them or **dictate** them with browser speech recognition (no journal API key required; browser support and speech processing vary).                                                                                                                                                                                                                                                                                                                                     |
 | **Notebook & playbooks** | Folders, search, tags, trade links; named setups with rule checklists scored per trade, with adherence and followed-vs-broken performance in Reports.                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -255,7 +261,7 @@ Default locations: `apps/web/data/` for the pnpm commands above, or the host's `
 | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
 | [`packages/core`](packages/core)           | `@luxalgo/journal-core`: pure domain engine (round trips, metrics, calendar, Edge Score). No IO, no framework, fully unit-tested. |
 | [`packages/importers`](packages/importers) | `@luxalgo/journal-importers`: statement parsers + migration importers. Zero-dependency CSV/HTML parsing.                          |
-| [`apps/web`](apps/web)                     | The app: Next.js 15, SQLite (Drizzle), Tailwind, Recharts/ECharts, Vela charting, TanStack Table, ai-sdk.                         |
+| [`apps/web`](apps/web)                     | The app: Next.js 16, SQLite (Drizzle), Tailwind, Recharts/ECharts, Vela charting, TanStack Table, ai-sdk.                         |
 
 ### Use the engine in your own app
 

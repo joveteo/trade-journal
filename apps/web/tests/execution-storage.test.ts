@@ -8,7 +8,8 @@ import type { ImportedExecution } from "@luxalgo/journal-importers";
 const originalDir = process.env.JOURNAL_DATA_DIR;
 const scratch = mkdtempSync(join(tmpdir(), "journal-storage-test-"));
 process.env.JOURNAL_DATA_DIR = scratch;
-const { db, accounts, executions, trades, settings } = await import("../src/db");
+const { db, accounts, attachments, executions, folders, notes, settings, tradeRuleChecks, trades } =
+  await import("../src/db");
 const { insertExecutions, normalizeStoredOptionExecutions } =
   await import("../src/server/executions");
 const { ensureTradeMaterialization, rebuildAccount } = await import("../src/server/rebuild");
@@ -38,6 +39,9 @@ beforeEach(() => {
   db.delete(trades).run();
   db.delete(executions).run();
   db.delete(accounts).run();
+  db.delete(attachments).run();
+  db.delete(tradeRuleChecks).run();
+  db.delete(notes).run();
   db.insert(accounts)
     .values({ id: "test", name: "Test", kind: "manual", createdAt: "2026-01-01" })
     .run();
@@ -381,6 +385,114 @@ describe("execution storage preserves a coherent journal", () => {
         tagsJson: '["spread"]',
       }),
     ]);
+  });
+
+  it("keeps everything attached to a spread when its legs close apart", () => {
+    const leg = (
+      id: string,
+      strike: string,
+      side: "buy" | "sell",
+      price: number,
+      executedAt: string,
+      openCloseIndicator: "O" | "C",
+    ): ImportedExecution => ({
+      symbol: `GOOGL 25SEP26 ${strike} P`,
+      side,
+      quantity: 1,
+      price,
+      fee: 0,
+      executedAt,
+      assetClass: "option",
+      importMetadata: {
+        id,
+        group: "ibkr-account:U1",
+        order: id.charCodeAt(0) - 97,
+        broker: {
+          provider: "ibkr-flex",
+          kind: "trade",
+          openCloseIndicator,
+          ...(openCloseIndicator === "O" ? { strategyGroupId: "combo" } : {}),
+        },
+      },
+    });
+    const opened = "2026-09-11T11:24:44Z";
+    insertExecutions(
+      "test",
+      [leg("a", "337.5", "buy", 3.35, opened, "O"), leg("b", "340", "sell", 4.35, opened, "O")],
+      "import",
+    );
+    const spread = db.select().from(trades).get()!;
+    expect(spread.symbol).toContain("VERTICAL");
+    db.update(trades)
+      .set({ notes: "Why I sold it", tagsJson: '["spread"]', rating: 4, stopLoss: 2 })
+      .where(eq(trades.key, spread.key))
+      .run();
+    const at = "2026-09-11T12:00:00Z";
+    db.insert(attachments)
+      .values({
+        id: "picture",
+        ownerType: "trade",
+        ownerId: spread.key,
+        name: "chart.png",
+        mime: "image/png",
+        size: 1,
+        data: Buffer.from("x"),
+        createdAt: at,
+      })
+      .run();
+    db.insert(tradeRuleChecks)
+      .values({ id: "check", tradeKey: spread.key, playbookId: "p", rule: "r", followed: true })
+      .run();
+    db.insert(folders).values({ id: "f", name: "F", kind: "user", createdAt: at }).run();
+    db.insert(notes)
+      .values({ id: "note", folderId: "f", tradeKey: spread.key, createdAt: at, updatedAt: at })
+      .run();
+
+    insertExecutions("test", [leg("c", "340", "buy", 1, "2026-09-15T14:00:00Z", "C")], "import");
+
+    const legs = db.select().from(trades).all();
+    expect(legs).toHaveLength(2);
+    for (const row of legs) {
+      expect(row.symbol).not.toContain("VERTICAL");
+      expect(row).toMatchObject({ tagsJson: '["spread"]', rating: 4, stopLoss: null });
+      // The stop was a net price of the spread, so it is kept as text.
+      expect(row.notes).toBe(`Why I sold it\n\n${spread.symbol}: stop 2, target none`);
+    }
+    const keys = legs.map((row) => row.key).sort();
+    expect(db.select().from(attachments).get()!.ownerId).toBe(keys[0]);
+    expect(db.select().from(notes).get()!.tradeKey).toBe(keys[0]);
+    const checks = db.select().from(tradeRuleChecks).all();
+    expect(checks.map((check) => check.tradeKey).sort()).toEqual(keys);
+
+    // Both closed on one day: joined again, and nothing is doubled.
+    insertExecutions(
+      "test",
+      [leg("d", "337.5", "sell", 0.5, "2026-09-15T15:00:00Z", "C")],
+      "import",
+    );
+    const joined = db.select().from(trades).all();
+    expect(joined).toHaveLength(1);
+    expect(db.select().from(tradeRuleChecks).all()).toHaveLength(1);
+    expect(db.select().from(attachments).get()!.ownerId).toBe(joined[0]!.key);
+    expect(joined[0]!.notes).toBe(legs[0]!.notes);
+  });
+
+  it("moves what belongs to a trade when a correction changes its key", () => {
+    insertExecutions("test", rows, "manual");
+    const before = db.select().from(trades).get()!;
+    db.update(trades).set({ stopLoss: 95 }).run();
+    db.insert(tradeRuleChecks)
+      .values({ id: "check", tradeKey: before.key, playbookId: "p", rule: "r", followed: false })
+      .run();
+    db.update(executions)
+      .set({ executedAt: "2026-09-01T09:30:00Z" })
+      .where(eq(executions.executedAt, db.select().from(executions).all()[0]!.executedAt))
+      .run();
+    rebuildAccount("test");
+    const after = db.select().from(trades).get()!;
+    expect(after.key).not.toBe(before.key);
+    expect(after.stopLoss).toBe(95);
+    expect(db.select().from(tradeRuleChecks).get()!.tradeKey).toBe(after.key);
   });
 
   it("saves Markdown notes with manual trades and preserves them through a rebuild and retry", async () => {
