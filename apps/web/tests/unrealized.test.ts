@@ -54,6 +54,24 @@ beforeEach(() => {
 });
 
 describe("unrealised P&L math", () => {
+  it("values all four vertical spreads by whether they were bought or sold", () => {
+    const spread = (right: string, direction: "long" | "short") =>
+      unrealizedPnl(
+        position({
+          symbol: `SPXW 12NOV25 6745/6760 ${right} VERTICAL`,
+          assetClass: "option",
+          contractMultiplier: 100,
+          openQuantity: 1,
+          avgEntry: 1,
+          direction,
+        }),
+        0.2,
+      );
+    expect(spread("C", "short")).toBeCloseTo(80, 9); // sold call
+    expect(spread("P", "long")).toBeCloseTo(80, 9); // sold put
+    expect(spread("C", "long")).toBeCloseTo(-80, 9); // bought call
+    expect(spread("P", "short")).toBeCloseTo(-80, 9); // bought put
+  });
   it("marks the remaining quantity against average entry with direction and multiplier", () => {
     expect(unrealizedPnl(position(), 105)).toBe(50);
     expect(unrealizedPnl(position({ direction: "short" }), 105)).toBe(-50);

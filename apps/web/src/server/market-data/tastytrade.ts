@@ -266,9 +266,14 @@ async function readCandles(
       else resolve({ bars: [...unique.values()].sort((a, b) => a.time - b.time), truncated });
     };
     const abort = () => finish(request.signal?.reason ?? new MarketDataError("Cancelled"));
+    // Ended without the feed's end marker: what came before may be missing.
+    const cutShort = () => {
+      truncated = unique.size > 0;
+      finish();
+    };
     const bump = () => {
       clearTimeout(idle);
-      idle = setTimeout(() => finish(), unique.size ? 400 : 12_000);
+      idle = setTimeout(cutShort, unique.size ? 2_000 : 12_000);
     };
     request.signal?.addEventListener("abort", abort, { once: true });
     if (request.signal?.aborted) {
@@ -339,7 +344,7 @@ async function readCandles(
       finish(new MarketDataError("Market data request failed or timed out. Try again.")),
     );
     socket.addEventListener("close", () => {
-      if (!settled) finish();
+      if (!settled) cutShort();
     });
   });
 }

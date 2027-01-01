@@ -2,7 +2,9 @@ services:
   journal:
     build: .
     ports:
-      - "3000:3000"
+      # This computer only. Docker bypasses most firewalls, so do not drop the address
+      # without setting JOURNAL_PASSWORD.
+      - "127.0.0.1:3000:3000"
     volumes:
       - ./data:/data
     environment:

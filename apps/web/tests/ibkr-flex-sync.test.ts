@@ -6,6 +6,64 @@ const statement = (body: string) =>
   `<FlexQueryResponse><FlexStatements><FlexStatement accountId="U1">${body}</FlexStatement></FlexStatements></FlexQueryResponse>`;
 
 describe("IBKR Flex sync enrichment", () => {
+  const trade = (fields: string) =>
+    statement(
+      `<Trades><Trade accountId="U1" assetCategory="STK" symbol="AAPL" dateTime="20261201;100000" buySell="SELL" quantity="-10" tradePrice="210" ibCommission="-1" tradeID="t9" openCloseIndicator="C" multiplier="1" ${fields} /></Trades>`,
+    );
+  const bought = {
+    symbol: "AAPL",
+    side: "buy" as const,
+    quantity: 10,
+    executedAt: "2026-10-01T14:00:00Z",
+    importMetadata: {
+      id: "earlier",
+      order: 0,
+      broker: { provider: "ibkr-flex" as const, kind: "trade" as const, accountId: "U1" },
+    },
+  };
+
+  it("closes a position the journal already holds from before the statement", () => {
+    const alone = parseIbkrFlexSync(trade(""), {});
+    expect(alone.executions).toHaveLength(0);
+    expect(alone.warnings.join()).toContain("neither in this statement nor in the journal");
+    const known = parseIbkrFlexSync(trade(""), { stored: [bought] });
+    expect(known.executions).toMatchObject([{ side: "sell", quantity: 10 }]);
+    expect(known.warnings).toEqual([]);
+    // Another account's shares, or ones already sold, do not count.
+    const other = {
+      ...bought,
+      importMetadata: {
+        ...bought.importMetadata,
+        broker: { ...bought.importMetadata.broker, accountId: "U2" },
+      },
+    };
+    expect(parseIbkrFlexSync(trade(""), { stored: [other] }).executions).toHaveLength(0);
+    const sold = { ...bought, side: "sell" as const, executedAt: "2026-10-02T14:00:00Z" };
+    expect(parseIbkrFlexSync(trade(""), { stored: [bought, sold] }).executions).toHaveLength(0);
+    // The same fill, stored by an earlier sync of this statement, is not counted twice.
+    const again = { ...bought, side: "sell" as const, executedAt: "2026-12-01T10:00:00Z" };
+    expect(parseIbkrFlexSync(trade(""), { stored: [bought, again] }).executions).toHaveLength(1);
+  });
+
+  it("counts a commission rebate as income", () => {
+    const fee = (value: string) =>
+      parseIbkrFlexSync(trade("").replace('ibCommission="-1"', `ibCommission="${value}"`), {
+        stored: [bought],
+      }).executions[0]!.fee;
+    expect(fee("-1")).toBe(1);
+    expect(fee("0.50")).toBe(-0.5);
+    expect(Object.is(fee("0"), 0)).toBe(true);
+  });
+
+  it("passes on contract sizes that differ from the default", () => {
+    const future = statement(
+      `<Trades><Trade accountId="U1" assetCategory="FUT" symbol="MNQZ6" dateTime="20261201;100000" buySell="BUY" quantity="1" tradePrice="21000" ibCommission="-1" tradeID="t9" openCloseIndicator="O" multiplier="2" /></Trades>`,
+    );
+    expect(parseIbkrFlexSync(future, {}).multipliers).toEqual({ MNQZ6: 2 });
+    expect(parseIbkrFlexXmlImport(future).multipliers).toEqual({ MNQZ6: 2 });
+    expect(parseIbkrFlexSync(trade(""), { stored: [bought] }).multipliers).toEqual({});
+  });
+
   it("groups vertical legs and closes zero-value expirations", () => {
     const result = parseIbkrFlexSync(
       statement(`
@@ -99,7 +157,7 @@ describe("IBKR Flex sync enrichment", () => {
       },
     });
     expect(result.stats.expiredContractsWithoutLifecycle).toBe(0);
-    expect(result.warnings.join(" ")).toMatch(/limited to the position visible/);
+    expect(result.warnings.join(" ")).toMatch(/limited to the position known to the journal/);
   });
 
   it("reports when expired contracts have no lifecycle value", () => {
@@ -184,7 +242,7 @@ describe("IBKR Flex sync enrichment", () => {
       ["sell", 1, 0.97],
       ["buy", 3, 0],
     ]);
-    expect(result.warnings.join(" ")).not.toMatch(/limited to the position visible/);
+    expect(result.warnings.join(" ")).not.toMatch(/limited to the position known to the journal/);
   });
 
   it("keeps economically identical partial fills when broker transaction IDs differ", () => {

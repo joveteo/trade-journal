@@ -1,3 +1,5 @@
+import { priceSign } from "@luxalgo/journal-core";
+
 export interface FeeRule {
   id: string;
   accountId: string;
@@ -54,7 +56,7 @@ export function defaultRisk(
   const r = defaults.riskRules.find((rule) => matchesRule(rule, accountId, symbol));
   if (!r) return {};
   const unit = r.mode === "percent" ? Math.abs(entry) / 100 : 1;
-  const sign = direction === "long" ? 1 : -1;
+  const sign = priceSign(symbol, direction);
   return { stopLoss: entry - sign * r.stop * unit, profitTarget: entry + sign * r.target * unit };
 }
 

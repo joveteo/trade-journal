@@ -182,6 +182,17 @@ export interface OptionVerticalStats {
 }
 
 /**
+ * +1 when the trade gains as its own price rises (it was bought), -1 when it was sold.
+ * A put vertical's direction is its market view: a sold one is "long" (bullish) and a
+ * bought one "short", so for those the direction says the opposite of bought or sold.
+ */
+export const priceSign = (symbol: string | undefined, direction: string): 1 | -1 => {
+  const bought = direction === "long";
+  const putVertical = symbol !== undefined && parseVerticalSymbol(symbol)?.right === "P";
+  return bought !== putVertical ? 1 : -1;
+};
+
+/**
  * Selling a call vertical is short (bearish credit). Selling a put vertical is
  * long (bullish credit). Max profit/loss use the strike width and net premium.
  */
@@ -304,4 +315,16 @@ export const resolveContractMultiplier = (
   if (assetClass === "futures" || assetClass === "forex" || assetClass === "cfd") return undefined;
   if (assetClass === "option" || parseOptionSymbol(symbol)) return EQUITY_OPTION_MULTIPLIER;
   return undefined;
+};
+
+/** A contract size a broker states, when the journal's default for the symbol differs from it. */
+export const unusualMultiplier = (
+  symbol: string,
+  assetClass: AssetClass | undefined,
+  stated: number | undefined,
+): number | undefined => {
+  if (stated === undefined || !Number.isFinite(stated) || stated <= 0) return undefined;
+  const usual =
+    resolveContractMultiplier(symbol, assetClass) ?? (assetClass === "futures" ? undefined : 1);
+  return stated === usual ? undefined : stated;
 };

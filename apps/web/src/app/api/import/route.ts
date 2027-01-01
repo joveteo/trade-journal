@@ -9,7 +9,7 @@ import {
 } from "@luxalgo/journal-importers";
 import { bad, handler, ok, requireValue } from "@/server/api";
 import { insertExecutions } from "@/server/executions";
-import { getImportTimeZone } from "@/server/settings";
+import { getImportTimeZone, saveStatedMultipliers } from "@/server/settings";
 import { isTimeZone } from "@/lib/timezone";
 import type { ImportReviewOptions } from "@/lib/import-review";
 import { previewNinjaTraderImport, commitNinjaTraderImport } from "@/server/ninjatrader-import";
@@ -173,6 +173,12 @@ export const POST = handler(async (request: Request) => {
   if (!body.accountId) return bad("accountId is required to commit");
   if (errors.length) return bad(errors.join(" "));
   if (parsed.executions.length === 0) return bad("No executions to import");
+  // Before the fills are stored, because that computes their P&L.
+  const sized = saveStatedMultipliers(parsed.multipliers ?? {});
+  if (sized.length > 0)
+    warnings.push(
+      `Contract size taken from the file: ${sized.map((symbol) => `${symbol} ${parsed.multipliers![symbol]}`).join(", ")}. Change it in Settings → Journal.`,
+    );
   const result =
     parsed.format === "ninjatrader"
       ? commitNinjaTraderImport(body.accountId, parsed, body.content, timeZone, body.review)

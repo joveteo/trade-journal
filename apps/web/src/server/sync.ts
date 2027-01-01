@@ -14,7 +14,7 @@ import {
   type InsertResult,
 } from "./executions";
 import { IBKR_FLEX_TIME_ZONE, parseIbkrFlexSync, type IbkrFlexSyncResult } from "./ibkr-flex-sync";
-import { getMultipliers, setSetting } from "./settings";
+import { getMultipliers, saveStatedMultipliers, setSetting } from "./settings";
 import { requireValue } from "./api";
 import { isIbkrSyncAccount } from "./ibkr-sync-timezone";
 import { withoutSummaryRows } from "./ibkr-flex-xml-import";
@@ -112,6 +112,19 @@ export const syncAccount = async (accountId: string): Promise<SyncOutcome> => {
       ? parseIbkrFlexSync(ibkrStatementXml, {
           now: new Date(snapshot.fetchedAt),
           timeZone: IBKR_FLEX_TIME_ZONE,
+          // A query for the last 30 days still closes a position opened before that.
+          stored: db
+            .select()
+            .from(executions)
+            .where(eq(executions.accountId, accountId))
+            .all()
+            .map((row) => ({
+              ...row,
+              side: row.side as "buy" | "sell",
+              importMetadata: row.importMetadataJson
+                ? JSON.parse(row.importMetadataJson)
+                : undefined,
+            })),
         })
       : undefined;
   const warnings = [...(ibkr?.warnings ?? [])];
@@ -147,6 +160,7 @@ export const syncAccount = async (accountId: string): Promise<SyncOutcome> => {
     statedMultipliers++;
   }
   if (statedMultipliers > 0) setSetting("multipliers", JSON.stringify(multipliers));
+  if (ibkr) saveStatedMultipliers(ibkr.multipliers);
   const sdkRows = brokerTradesToExecutions(trades);
   const fromFlexParser = Boolean(ibkr?.executions.length);
   const { timed, untimed } = fromFlexParser ? brokerTimed(ibkr!.executions) : sdkRows;

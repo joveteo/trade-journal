@@ -52,7 +52,9 @@ export const ibkr: ImportFormat = {
       // Older ISO-ish parsing stopped at the comma and stored local midnight.
       const legacyDate = row[col("datetime")]?.match(/^(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}),/);
       const legacyExecutedAt = legacyDate ? parseTimestamp(legacyDate[1], options.timeZone) : null;
-      const fee = Math.abs(parseMoney(row[col("commfee")] ?? row[col("commission")]) || 0);
+      // A cost is negative, a rebate positive.
+      const commission = parseMoney(row[col("commfee")] ?? row[col("commission")]) || 0;
+      const fee = commission === 0 ? 0 : -commission;
       const instrument = resolveOptionInstrument({
         symbol: symbolRaw,
         description: cell(row, "description"),

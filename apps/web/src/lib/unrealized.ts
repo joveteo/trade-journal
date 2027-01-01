@@ -1,6 +1,8 @@
+import { priceSign } from "@luxalgo/journal-core";
 import type { MarketHistory } from "./market-data";
 
 export interface MarkablePosition {
+  symbol?: string;
   direction: string;
   openQuantity: number;
   avgEntry: number;
@@ -45,7 +47,7 @@ export function unrealizedPnl(position: MarkablePosition, price: number): number
     (["equity", "crypto"].includes(position.assetClass ?? "") ? 1 : null);
   if (multiplier === null || !Number.isFinite(multiplier) || multiplier <= 0) return null;
   if (![price, position.avgEntry, position.openQuantity].every(Number.isFinite)) return null;
-  const sign = position.direction === "short" ? -1 : 1;
+  const sign = priceSign(position.symbol, position.direction);
   return sign * (price - position.avgEntry) * position.openQuantity * multiplier;
 }
 

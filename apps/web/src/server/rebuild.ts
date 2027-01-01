@@ -1,6 +1,16 @@
+import { randomUUID } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { buildRoundTrips, type Execution, type ProfitCalcMethod } from "@luxalgo/journal-core";
-import { db, executions, trades, accounts, settings } from "@/db";
+import {
+  db,
+  executions,
+  trades,
+  accounts,
+  settings,
+  attachments,
+  notes,
+  tradeRuleChecks,
+} from "@/db";
 import { getMultipliers, getJournalDefaults } from "./settings";
 import { defaultRisk } from "@/lib/journal-defaults";
 
@@ -11,7 +21,9 @@ const TRADE_MATERIALIZATION_VERSION = "3";
  * Rebuild the materialized round trips for an account from its executions.
  * Computed columns are overwritten; annotation columns are untouched because
  * rows are upserted by their rebuild-stable key. Trades whose key no longer
- * exists (their executions were deleted) are removed.
+ * exists are removed. When their fills live on under another key (two legs were
+ * joined, a spread was split, a fill's time was corrected), the annotations and
+ * the attachments, rule checks and linked notes move to the trades holding them.
  */
 export const rebuildAccount = (accountId: string): void => {
   const account = db.select().from(accounts).where(eq(accounts.id, accountId)).get();
@@ -53,16 +65,31 @@ export const rebuildAccount = (accountId: string): void => {
     row,
     executionIds: new Set(parseIds(row.executionIdsJson)),
   }));
-  const mergedAnnotations = (executionIds: string[]) => {
-    const nextIds = new Set(executionIds);
-    const sources = existingWithIds
-      .filter(
-        ({ executionIds: priorIds }) =>
-          priorIds.size > 0 && [...priorIds].every((id) => nextIds.has(id)),
-      )
-      .map(({ row }) => row)
+  const nextKeys = new Set(trips.map((trip) => trip.key));
+  /** Old key -> the trades that took over its fills; more than one when it was split. */
+  const successors = new Map<string, string[]>();
+  for (const { row, executionIds: priorIds } of existingWithIds) {
+    if (nextKeys.has(row.key) || priorIds.size === 0) continue;
+    const sharing = trips.filter((trip) => trip.executionIds.some((id) => priorIds.has(id)));
+    const whole = sharing.filter((trip) => {
+      const ids = new Set(trip.executionIds);
+      return [...priorIds].every((id) => ids.has(id));
+    });
+    const next = (whole.length > 0 ? whole : sharing).map((trip) => trip.key).sort();
+    if (next.length > 0) successors.set(row.key, next);
+  }
+  const mergedAnnotations = (key: string) => {
+    const sources = existing
+      .filter((row) => successors.get(row.key)?.includes(key))
       .sort((left, right) => left.key.localeCompare(right.key));
     if (sources.length === 0) return {};
+    const split = (row: (typeof sources)[number]) => successors.get(row.key)!.length > 1;
+    // A spread's stop and target are net prices, which mean nothing for one leg.
+    const unsplit = sources.filter((row) => !split(row));
+    const netPrices = (row: (typeof sources)[number]) =>
+      split(row) && (row.stopLoss !== null || row.profitTarget !== null)
+        ? `${row.symbol}: stop ${row.stopLoss ?? "none"}, target ${row.profitTarget ?? "none"}`
+        : null;
     const mergeArray = (values: Array<string | null>): string | null => {
       const merged = [
         ...new Set(
@@ -81,22 +108,24 @@ export const rebuildAccount = (accountId: string): void => {
       ];
       return merged.length > 0 ? JSON.stringify(merged) : null;
     };
-    const notes = [...new Set(sources.map((row) => row.notes).filter(Boolean))].join("\n\n");
+    const text = [
+      ...new Set(sources.flatMap((row) => [row.notes, netPrices(row)]).filter(Boolean)),
+    ].join("\n\n");
     return {
-      notes: notes || null,
+      notes: text || null,
       tagsJson: mergeArray(sources.map((row) => row.tagsJson)),
       mistakesJson: mergeArray(sources.map((row) => row.mistakesJson)),
       playbookId: sources.find((row) => row.playbookId)?.playbookId ?? null,
       rating: sources.find((row) => row.rating !== null)?.rating ?? null,
-      stopLoss: sources.find((row) => row.stopLoss !== null)?.stopLoss ?? null,
-      profitTarget: sources.find((row) => row.profitTarget !== null)?.profitTarget ?? null,
+      stopLoss: unsplit.find((row) => row.stopLoss !== null)?.stopLoss ?? null,
+      profitTarget: unsplit.find((row) => row.profitTarget !== null)?.profitTarget ?? null,
       reviewedAt: sources.find((row) => row.reviewedAt !== null)?.reviewedAt ?? null,
     };
   };
   const defaults = getJournalDefaults();
   const values = trips.map((trip) => {
     obsolete.delete(trip.key);
-    const migrated = existingKeys.has(trip.key) ? {} : mergedAnnotations(trip.executionIds);
+    const migrated = existingKeys.has(trip.key) ? {} : mergedAnnotations(trip.key);
     return {
       key: trip.key,
       accountId: trip.accountId,
@@ -152,6 +181,40 @@ export const rebuildAccount = (accountId: string): void => {
           },
         })
         .run();
+    }
+    for (const [key, next] of successors) {
+      const [first, ...others] = next as [string, ...string[]];
+      tx.update(attachments)
+        .set({ ownerId: first })
+        .where(and(eq(attachments.ownerType, "trade"), eq(attachments.ownerId, key)))
+        .run();
+      tx.update(notes).set({ tradeKey: first }).where(eq(notes.tradeKey, key)).run();
+      const checks = tx
+        .select()
+        .from(tradeRuleChecks)
+        .where(eq(tradeRuleChecks.tradeKey, key))
+        .all();
+      if (checks.length === 0) continue;
+      tx.delete(tradeRuleChecks).where(eq(tradeRuleChecks.tradeKey, key)).run();
+      for (const target of [first, ...others]) {
+        const present = new Set(
+          tx
+            .select()
+            .from(tradeRuleChecks)
+            .where(eq(tradeRuleChecks.tradeKey, target))
+            .all()
+            .map((check) => `${check.playbookId}\u0000${check.rule}`),
+        );
+        for (const check of checks)
+          if (!present.has(`${check.playbookId}\u0000${check.rule}`))
+            tx.insert(tradeRuleChecks)
+              .values({
+                ...check,
+                id: target === first ? check.id : randomUUID(),
+                tradeKey: target,
+              })
+              .run();
+      }
     }
     const vanished = [...obsolete];
     // Keep each statement below SQLite's bind-parameter limit, even for long histories.

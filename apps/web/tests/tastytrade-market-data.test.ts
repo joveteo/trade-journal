@@ -19,6 +19,7 @@ class FakeWebSocket {
   static OPEN = 1;
   static CLOSED = 3;
   static candles: Record<string, Record<string, unknown>[]> = {};
+  static breaksOff = false;
   readyState = 0;
   listeners: Record<string, ((event?: { data?: string }) => void)[]> = {};
   constructor(public url: string) {
@@ -56,23 +57,23 @@ class FakeWebSocket {
       this.emit("message", {
         type: "FEED_DATA",
         channel: 1,
-        data: [
-          ...rows,
-          {
-            eventSymbol: candleSymbol,
-            eventFlags: 8,
-            time: Number.NaN,
-            open: Number.NaN,
-            high: Number.NaN,
-            low: Number.NaN,
-            close: Number.NaN,
-            volume: Number.NaN,
-          },
-        ],
+        data: [...rows, ...(FakeWebSocket.breaksOff ? [] : [endOf(candleSymbol)])],
       });
+      if (FakeWebSocket.breaksOff) this.close();
     }
   }
 }
+
+const endOf = (eventSymbol: string) => ({
+  eventSymbol,
+  eventFlags: 8,
+  time: Number.NaN,
+  open: Number.NaN,
+  high: Number.NaN,
+  low: Number.NaN,
+  close: Number.NaN,
+  volume: Number.NaN,
+});
 
 const bars = (prices: number[]) =>
   prices.map((price, minute) => ({
@@ -89,6 +90,7 @@ const bars = (prices: number[]) =>
 beforeEach(() => {
   resetTastytradeAuth();
   FakeWebSocket.candles = {};
+  FakeWebSocket.breaksOff = false;
   Object.assign(marketTransport, createMarketTransport({ minIntervalMs: 0 }));
   vi.stubGlobal("WebSocket", FakeWebSocket);
   vi.stubGlobal(
@@ -122,6 +124,18 @@ describe("Tastytrade candles", () => {
     expect(history.bars.map((bar) => bar.close)).toEqual([100, 101, 102]);
     expect(JSON.stringify(history)).not.toContain("access-token");
     expect(JSON.stringify(history)).not.toContain("r".repeat(24));
+  });
+
+  it("says so when the connection ends before the history does", async () => {
+    // The first wanted minute is missing, so the download cannot count as complete.
+    FakeWebSocket.candles.AAPL = bars([100, 101, 102]).slice(1);
+    expect((await tastytrade.history(request, key)).truncated).toBe(false);
+    resetTastytradeAuth();
+    marketTransport.clear();
+    FakeWebSocket.breaksOff = true;
+    const history = await tastytrade.history({ ...request, to: request.to + 60_000 }, key);
+    expect(history.bars).toHaveLength(2);
+    expect(history.truncated).toBe(true);
   });
 
   it("falls back to the cash index when option contract candles are empty", async () => {

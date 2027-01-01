@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   formatOptionSymbol,
   optionVerticalStats,
+  priceSign,
+  unusualMultiplier,
   parseExpiry,
   parseOptionSymbol,
   parseVerticalSymbol,
@@ -71,6 +73,25 @@ describe("option contract identity", () => {
     expect(soldPut).toMatchObject({ structure: "credit" });
     expect(soldPut!.maxProfit).toBeCloseTo(230, 9);
     expect(soldPut!.maxLoss).toBeCloseTo(2770, 9);
+  });
+
+  it("knows a bought spread from a sold one, whatever its market view", () => {
+    const call = "SPXW 13NOV25 6800/6815 C VERTICAL";
+    const put = "SPXW 12NOV25 6745/6760 P VERTICAL";
+    expect(priceSign(call, "long")).toBe(1); // bought
+    expect(priceSign(call, "short")).toBe(-1); // sold
+    expect(priceSign(put, "long")).toBe(-1); // sold, bullish
+    expect(priceSign(put, "short")).toBe(1); // bought, bearish
+    expect(priceSign("SPXW 12NOV25 6745 P", "long")).toBe(1);
+    expect(priceSign("AAPL", "short")).toBe(-1);
+  });
+
+  it("reports only contract sizes the default gets wrong", () => {
+    expect(unusualMultiplier("MNQZ6", "futures", 2)).toBe(2);
+    expect(unusualMultiplier("ES 19DEC26 6800 C", "option", 50)).toBe(50);
+    expect(unusualMultiplier("SPXW 12NOV25 6745 P", "option", 100)).toBeUndefined();
+    expect(unusualMultiplier("AAPL", "equity", 1)).toBeUndefined();
+    expect(unusualMultiplier("AAPL", "equity", Number.NaN)).toBeUndefined();
   });
 
   it("does not treat a stock or futures root as an option", () => {

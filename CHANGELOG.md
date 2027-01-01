@@ -41,9 +41,18 @@ All notable changes to this project are documented here. The format follows [Kee
 - Reports and dashboard aggregation reuse daily totals and equity for large histories; charts load only the components they use
 - Executions are validated and written together with their recomputed trades in one transaction
 - Node 22 or newer is required (already required by the AI dependencies)
+- `pnpm dev`, `pnpm start` and the Docker setup listen on this computer only. To reach the journal from another device, set `JOURNAL_PASSWORD` and publish it as the README describes
+- Requests that change data are refused when a browser sends them from another site
 
 ### Fixed
 
+- Planned risk, R, unrealised P&L, MAE/MFE and default stops of a credit spread have the right sign: a lower net price is a gain for a spread that was sold
+- When a spread is split into its legs, two legs are joined, or a correction moves a trade's opening time, its notes, tags, rating, rule checks, attachments and linked notes move with it instead of being lost. A spread's stop and target are net prices, so a split writes them into the notes
+- IBKR syncs count a closing fill against a position the journal already holds from before the statement, instead of leaving it out
+- Contract sizes stated in an IBKR statement or Flex file are saved as multipliers when they differ from the default and you have not set one
+- A commission rebate in IBKR files counts as income, not as a fee
+- Index and ETF options that trade until 16:15 New York time are replayed to their close
+- Tastytrade candles that stop before the whole history has arrived are reported as incomplete
 - The intraday cumulative net P&L chart on a day's journal page labels times in your display timezone, as the trades on that day are. Previously its times were in UTC ([#61](https://github.com/LuxAlgo/trade-journal/issues/61)).
 - Webull sync imports trade history ([#28](https://github.com/LuxAlgo/trade-journal/issues/28), proposed by @anthony-som in [#29](https://github.com/LuxAlgo/trade-journal/pull/29)). A fill that closes a position opened before Webull's roughly one year of history is skipped, or kept only for the part the history covers, and reported, instead of showing a position that never existed. An option that expired while held closes at 0 at the 4pm New York expiry, and Webull's option contract sizes are saved as multipliers unless you set one. Later syncs only ask for orders from 30 days before the previous sync onward.
 - Broker sync and IBKR Flex XML uploads keep every fill when an order fills in identical pieces (same symbol, side, size, price and time). Previously the later pieces were dropped as duplicates, so volume, fees and P&L were under-counted and a closed position could stay open, as with a closed Hyperliquid short ([#50](https://github.com/LuxAlgo/trade-journal/issues/50), [#52](https://github.com/LuxAlgo/trade-journal/issues/52)). Fills already stored keep their identity; the next sync adds the missing pieces that are still in the broker's history. IBKR sync now skips order, closed-lot and summary rows in the Flex statement, as file uploads already did, so they are no longer stored as extra fills.

@@ -58,6 +58,21 @@ export const getMultipliers = (): Record<string, number> => {
   }
 };
 
+/** Saves contract sizes a broker states. A size the user set is never replaced; returns what was new. */
+export const saveStatedMultipliers = (stated: Record<string, number>): string[] => {
+  const saved = getMultipliers();
+  const added = Object.keys(stated).filter((symbol) => saved[symbol] === undefined);
+  if (added.length > 0)
+    setSetting(
+      "multipliers",
+      JSON.stringify({
+        ...saved,
+        ...Object.fromEntries(added.map((symbol) => [symbol, stated[symbol]!])),
+      }),
+    );
+  return added;
+};
+
 export const aiKeyEnvironment = (provider: AiProvider): string | null => {
   const variable = AI_KEY_VARIABLES[provider];
   return (variable && process.env[variable]?.trim()) || null;

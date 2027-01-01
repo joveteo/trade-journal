@@ -3,7 +3,7 @@ import { parseTimestamp } from "../dates";
 import { ibkrAssetClass } from "../ibkr-assets";
 import { parseMoney, parseQuantity } from "../numbers";
 import { parseSide } from "./fills";
-import { resolveOptionInstrument } from "@luxalgo/journal-core";
+import { resolveOptionInstrument, unusualMultiplier } from "@luxalgo/journal-core";
 import type { ImportFormat, ImportedExecution, ParsedImport } from "../types";
 
 /**
@@ -21,13 +21,16 @@ export const ibkrFlex: ImportFormat = {
     const executions: ImportedExecution[] = [];
     let skippedRows = 0;
     let missingContract = 0;
+    const multipliers: Record<string, number> = {};
 
     for (const row of records) {
       const side = parseSide(pick(row, ["buysell", "side"]));
       const quantity = parseQuantity(pick(row, ["quantity", "qty"]));
       const price = parseMoney(pick(row, ["price", "tradeprice"]));
       const executedAt = parseTimestamp(pick(row, ["datetime"]), options.timeZone);
-      const fee = Math.abs(parseMoney(pick(row, ["commission", "ibcommission"])) || 0);
+      // A cost is negative, a rebate positive.
+      const commission = parseMoney(pick(row, ["commission", "ibcommission"])) || 0;
+      const fee = commission === 0 ? 0 : -commission;
       const instrument = resolveOptionInstrument({
         symbol: pick(row, ["symbol"]),
         description: pick(row, ["description"]),
@@ -50,6 +53,12 @@ export const ibkrFlex: ImportFormat = {
         continue;
       }
       if (instrument.missingContract) missingContract++;
+      const size = unusualMultiplier(
+        instrument.symbol,
+        instrument.assetClass,
+        parseMoney(pick(row, ["multiplier"])),
+      );
+      if (size !== undefined) multipliers[instrument.symbol] = size;
 
       executions.push({
         symbol: instrument.symbol,
@@ -69,6 +78,6 @@ export const ibkrFlex: ImportFormat = {
       );
     }
 
-    return { format: "ibkr-flex", executions, skippedRows, warnings };
+    return { format: "ibkr-flex", executions, skippedRows, warnings, multipliers };
   },
 };
